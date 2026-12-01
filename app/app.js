@@ -97,6 +97,11 @@ let SETTINGS={},TRACKS=[],STAGES=[],G=[],PROC=[],IND=[],TASKS=[],POS=[],SLOTS=[]
 let tab='gantt';
 const filters={};
 const isAdmin=()=>role==='admin';const isObs=()=>role==='observer';const canReadAll=()=>isAdmin()||isObs();
+// керівник гілки: бачить у «Персоналі» свою посаду й усе, що під нею
+const isBoss=()=>!canReadAll()&&!!(PROFILE&&PROFILE.position_id)&&POS.some(c=>c.parent===PROFILE.position_id);
+const canStaff=()=>canReadAll()||isBoss();
+let SP=[];function staffPos(){if(canReadAll())return POS;const ids=new Set([PROFILE.position_id]);let more=true;while(more){more=false;POS.forEach(o=>{if(o.parent&&ids.has(o.parent)&&!ids.has(o.id)){ids.add(o.id);more=true}})}
+ return POS.filter(o=>ids.has(o.id)).map(o=>o.id===PROFILE.position_id?{...o,parent:null,side:false}:o)}
 
 /* ---------- auth screens ---------- */
 const app=document.getElementById('app');
@@ -142,7 +147,7 @@ async function loadAll(){
  PROC=pr;IND=ind;
  TRACKS.forEach(tk=>{if(!(tk.tag in filters))filters[tk.tag]=true});
  if(canReadAll()){const [po,sl,pf]=await Promise.all([q('positions','sort'),q('staff_slots','idx'),q('profiles','created_at')]);POS=po;SLOTS=sl;PROFILES=pf}
- else{try{POS=await q('positions','sort')}catch(e){POS=[]}}
+ else{try{POS=await q('positions','sort')}catch(e){POS=[]}if(isBoss()){try{SLOTS=await q('staff_slots','idx')}catch(e){SLOTS=[]}}}
  if(!isObs()){try{TASKS=await q('admin_tasks','sort')}catch(e){TASKS=[]}}
 }
 async function start(){
@@ -213,7 +218,7 @@ function setTheme(m){if(m==='dark')document.documentElement.dataset.theme='dark'
 function render(){
  document.documentElement.lang=lang;const title=n(SETTINGS.project_title)||'Система контролю';document.title=title;
  const tabs=[['gantt','tab_gantt'],['indicators','tab_ind'],['procurement','tab_proc']];
- if(canReadAll())tabs.push(['staff','tab_staff']);if(!isObs())tabs.push(['tasks','tab_tasks']);if(canReadAll())tabs.push(['users','tab_users'],['log','tab_log']);
+ if(canStaff())tabs.push(['staff','tab_staff']);if(!isObs())tabs.push(['tasks','tab_tasks']);if(canReadAll())tabs.push(['users','tab_users'],['log','tab_log']);
  if(!tabs.find(x=>x[0]===tab))tab='gantt';
  app.innerHTML=`<header class="top"><div class="brand"><h1>${esc(title)}</h1><p>${esc(n(SETTINGS.project_subtitle))}</p></div>
   <div class="controls"><span class="who">${esc(PROFILE.nickname||PROFILE.email)} · ${esc(t('role_'+role))}</span>
@@ -451,15 +456,15 @@ function stText(s){const uk=lang==='uk';const st=slotState(s);if(st==='off')retu
 const stPill=st=>({ok:'p-done',partial:'p-late',vacant:'p-muted',off:'p-muted'})[st];
 const marks=s=>`<span class="mks">${DOCS.map(([k,l,sh])=>`<span class="mk${docOk(s,k)?' on':''}" title="${esc(n(l))}">${docOk(s,k)?'✓ ':''}${esc(n(sh))}</span>`).join('')}</span>`;
 const linkify=x=>esc(x).replace(/https:\/\/[^\s<]+/g,u=>`<a class="ext" href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
-function staffTotals(){let all=0,ok=0,nda=0,sec=0,resp=0;const vac={1:[],2:[],3:[],4:[]};POS.forEach(o=>slotsOf(o.id).forEach((s,i)=>{if(s.off)return;all++;const st=slotState(s);if(st==='ok')ok++;if(st==='vacant')(vac[o.level]||(vac[o.level]=[])).push(slotLabel(o,i));if(docOk(s,'nda'))nda++;if(docOk(s,'sec'))sec++;if(docOk(s,'resp'))resp++}));return{all,ok,nda,sec,resp,vac}}
+function staffTotals(){let all=0,ok=0,nda=0,sec=0,resp=0;const vac={1:[],2:[],3:[],4:[]};SP.forEach(o=>slotsOf(o.id).forEach((s,i)=>{if(s.off)return;all++;const st=slotState(s);if(st==='ok')ok++;if(st==='vacant')(vac[o.level]||(vac[o.level]=[])).push(slotLabel(o,i));if(docOk(s,'nda'))nda++;if(docOk(s,'sec'))sec++;if(docOk(s,'resp'))resp++}));return{all,ok,nda,sec,resp,vac}}
 function staffSummary(){const T=staffTotals();const uk=lang==='uk';const nv=Object.values(T.vac).reduce((a,l)=>a+l.length,0);
  const tile=(k,v,a)=>`<div class="tile${a&&v>=a?' full':' alert'}"><div class="k">${esc(k)}</div><div class="v num">${v} <small>${t('of')} ${a}</small></div>${meter(v,a)}</div>`;
  return `<div class="stick" id="pageStick"><div class="tiles">${tile(uk?'Посади укомплектовано':'Positions staffed',T.ok,T.all)}${tile('NDA',T.nda,T.all)}${tile(uk?'Безпека':'Security',T.sec,T.all)}${tile(uk?'Обов’язки підписано':'Duties signed',T.resp,T.all)}</div></div>
  ${nv?`<div class="vac"><div class="vh">${uk?'Вакантні посади':'Vacant positions'} · ${nv}</div>${[1,2,3,4].filter(l=>(T.vac[l]||[]).length).map(l=>`<div class="vl"><div class="vlh">${esc(n(LVN[l]))}</div><div>${T.vac[l].map(esc).join(', ')}</div></div>`).join('')}</div>`:''}`}
 const BW=196,CH=96,HG=16,VG=44,VS=20,SG=8,STI=18,SIDEG=32;
 const bySort=(a,b)=>(a.sort??0)-(b.sort??0);
-const kidsOf=o=>POS.filter(c=>c.parent===o.id&&!c.side).sort(bySort);
-const allKids=o=>POS.filter(c=>c.parent===o.id).sort(bySort);
+const kidsOf=o=>SP.filter(c=>c.parent===o.id&&!c.side).sort(bySort);
+const allKids=o=>SP.filter(c=>c.parent===o.id).sort(bySort);
 const isChain=o=>{const k=allKids(o);return k.length<=1&&k.every(isChain)};
 const MKL={nda:{uk:'N',en:'N'},sec:{uk:'Б',en:'S'},resp:{uk:'О',en:'D'}};
 function posAgg(o){const act=slotsOf(o.id).filter(s=>!s.off);const filled=act.filter(s=>(s.nick||'').trim()).length;const ok=act.filter(s=>slotState(s)==='ok').length;
@@ -471,7 +476,7 @@ function cardHTML(o,x,y,w){const uk=lang==='uk';let st,val,data;
  if(o.multi){const A=posAgg(o);st=A.st;val=`<span class="cnt">${A.filled} ${t('of')} ${A.act.length}</span>`;data=`data-pid="${esc(o.id)}"`}
  else{const s=slotsOf(o.id)[0];if(!s){st='vacant';val=esc(uk?'Немає місця':'No slot');data=`data-pid="${esc(o.id)}"`}else{st=slotState(s);val=esc(st==='off'?(uk?'Вимкнено':'Disabled'):st==='vacant'?(uk?'Вакансія':'Vacant'):s.nick);data=`data-sid="${s.id}"`}}
  return `<button class="pbox st-${st}" ${data} style="left:${x}px;top:${y}px;width:${w}px;height:${CH}px"><span class="pr">${esc(nm(o,'name'))}</span><span class="pb"><span class="pn">${val}</span>${cardMarks(o)}</span></button>`}
-function layout(cols){cols=cols||1;const out=[];let d='';const root=POS.find(o=>!o.parent);if(!root)return{out,d,TW:0,TH:0};
+function layout(cols){cols=cols||1;const out=[];let d='';const root=SP.find(o=>!o.parent);if(!root)return{out,d,TW:0,TH:0};
  const units=o=>{const ks=kidsOf(o);const leaves=ks.filter(c=>!kidsOf(c).length);if(leaves.length<2)return ks.map(c=>({c}));const u=[];let put=false;ks.forEach(c=>{if(kidsOf(c).length)u.push({c});else if(!put){put=true;u.push({leaves})}});return u};
  const uw=u=>u.leaves?STI+BW:wid(u.c);
  const wid=o=>{const us=units(o);if(!us.length)return BW;return Math.max(BW,us.reduce((a,u)=>a+uw(u),0)+HG*(us.length-1))};
@@ -498,7 +503,7 @@ function layout(cols){cols=cols||1;const out=[];let d='';const root=POS.find(o=>
   wide.forEach((o,i)=>d+=`M${tops[i]} ${by}V${y1}`);
   spines.forEach(([sx,ly])=>d+=`M${sx} ${by}V${ly}`)}
  let TW=Math.max(mainW,rx+BW);
- POS.filter(o=>o.side&&o.parent===root.id).sort(bySort).forEach(sd=>{const sx=TW+SIDEG;d+=`M${rx+BW} ${CH/2}H${sx}`;
+ SP.filter(o=>o.side&&o.parent===root.id).sort(bySort).forEach(sd=>{const sx=TW+SIDEG;d+=`M${rx+BW} ${CH/2}H${sx}`;
   out.push({o:sd,x:sx,y:0,w:BW});let yy=CH;let px=sx+BW/2;
   const down=(o,yTop)=>{allKids(o).forEach(c=>{const ny=Math.max(yTop+CH+VS,y1);d+=`M${px} ${yTop+CH}V${ny}`;out.push({o:c,x:sx,y:ny,w:BW});down(c,ny)})};down(sd,0);TW=sx+BW});
  const TH=Math.max(...out.map(b=>b.y+CH));return{out,d,TW,TH}}
@@ -508,16 +513,16 @@ function treeHTML(v){const avail=Math.max(320,v.clientWidth-30);const st=documen
  Lo.out.forEach(({o,x,y,w})=>boxes+=cardHTML(o,x,y,w));
  return {z,html:`<div class="tw" id="treeWrap"><div style="width:${Lo.TW*z}px;height:${Lo.TH*z}px;position:relative"><div class="tc" style="width:${Lo.TW}px;height:${Lo.TH}px;transform:scale(${z})"><svg class="tl" width="${Lo.TW}" height="${Lo.TH}" aria-hidden="true"><path d="${Lo.d}"/></svg>${boxes}</div></div></div>`}}
 function mkLegend(){const uk=lang==='uk';return `<div class="mklegend">${DOCS.map(([k,l])=>`<span><span class="mk on">${esc(n(MKL[k]))}</span>${esc(n(l))}</span>`).join('')}<span>${uk?'зелене — є, контур — немає, жовтий контур — частково':'green — done, outline — missing, yellow outline — partly'}</span></div>`}
-function listHTML(){const root=POS.find(o=>!o.parent);if(root&&!staffOpen.size)staffOpen.add(root.id);
- const node=o=>{const ks=POS.filter(c=>c.parent===o.id).sort((a,b)=>(b.side?1:0)-(a.side?1:0));const sl=slotsOf(o.id);const act=sl.filter(s=>!s.off);const ok=act.filter(s=>slotState(s)==='ok').length;
+function listHTML(){const root=SP.find(o=>!o.parent);if(root&&!staffOpen.size)staffOpen.add(root.id);
+ const node=o=>{const ks=SP.filter(c=>c.parent===o.id).sort((a,b)=>(b.side?1:0)-(a.side?1:0));const sl=slotsOf(o.id);const act=sl.filter(s=>!s.off);const ok=act.filter(s=>slotState(s)==='ok').length;
   return `<details class="fold" data-fold="${esc(o.id)}"${staffOpen.has(o.id)?' open':''}><summary><span class="fn">${esc(nm(o,'name'))}</span><span class="fc num">${ok}/${act.length}</span></summary><div class="fb">
    ${sl.map((s,i)=>{const st=slotState(s);return `<button class="lrow st-${st}" data-sid="${s.id}"><span class="ln">${esc(s.nick&&!s.off?s.nick:slotLabel(o,i))}</span><span class="pill ${stPill(st)}">${esc(stText(s))}</span>${st==='off'?'':marks(s)}</button>`}).join('')}
    ${o.multi?`<button class="ladd" data-addslot="${esc(o.id)}">+ ${esc(nm(o,'slot'))}</button>`:''}${ks.map(node).join('')}</div></details>`};
  return root?`<div class="flist">${node(root)}</div>`:''}
 const staffMode=()=>staffView==='auto'?(window.innerWidth>=900?'tree':'list'):staffView;
-function renderStaff(v){const uk=lang==='uk';const mode=staffMode();const tw=document.getElementById('treeWrap');const sc=tw?[tw.scrollLeft,tw.scrollTop]:null;
+function renderStaff(v){SP=staffPos();const uk=lang==='uk';const mode=staffMode();const tw=document.getElementById('treeWrap');const sc=tw?[tw.scrollLeft,tw.scrollTop]:null;
  v.innerHTML=`<div class="stw">${staffSummary()}
- <div class="sbar"><p class="lead">${uk?'Лише позивні, без справжніх імен. Натисніть на посаду, щоб відкрити картку.':'Nicknames only, no real names. Click a position to open its card.'}</p>
+ <div class="sbar"><p class="lead">${isBoss()?esc(uk?'Ваша посада й підпорядковані посади — лише перегляд. ':'Your position and those reporting to you — view only. '):''}${uk?'Лише позивні, без справжніх імен. Натисніть на посаду, щоб відкрити картку.':'Nicknames only, no real names. Click a position to open its card.'}</p>
  <div class="sctl">${mode==='tree'?'':''}<div class="seg" role="group"><button data-view="tree" aria-pressed="${mode==='tree'}">${uk?'Дерево':'Tree'}</button><button data-view="list" aria-pressed="${mode==='list'}">${uk?'Список':'List'}</button></div>
  ${mode==='tree'?`<div class="seg" role="group" aria-label="Zoom"><button data-zoom="-">−</button><button data-zoom="fit">${uk?'Вмістити':'Fit'}</button><button data-zoom="+">+</button></div>`:''}</div></div>${mode==='tree'?mkLegend():''}<div id="staffBody"></div></div>`;
  const body=v.querySelector('#staffBody');

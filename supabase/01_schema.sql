@@ -392,3 +392,21 @@ begin
   return new;
 end $$;
 
+
+-- ---------- Керівники гілок бачать персонал своєї гілки ----------
+-- Людина з посадою в структурі бачить у «Персоналі» свою посаду й усі підпорядковані (лише перегляд)
+create or replace function public.in_my_branch(p_pos text) returns boolean
+language sql stable security definer set search_path = public as $$
+  with recursive br(id) as (
+    select p.position_id from public.profiles p
+     where p.id = auth.uid() and p.active and p.position_id is not null
+    union
+    select c.id from public.positions c join br on c.parent = br.id
+  )
+  select exists (select 1 from br where br.id = p_pos)
+$$;
+revoke all on function public.in_my_branch(text) from public, anon;
+grant execute on function public.in_my_branch(text) to authenticated;
+drop policy if exists staff_slots_read on public.staff_slots;
+create policy staff_slots_read on public.staff_slots for select to authenticated
+  using (public.can_read_all() or public.in_my_branch(position_id));
